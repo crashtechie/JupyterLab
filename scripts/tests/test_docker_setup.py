@@ -18,7 +18,7 @@ import requests
 import json
 import os
 import sys
-from datetime import datetime
+from datetime import datetime, timezone
 from pathlib import Path
 
 # Add parent directory to path for imports
@@ -63,7 +63,7 @@ class DockerJupyterTester:
     def log_test(self, test_name, status, message="", details=None):
         """Log test results"""
         result = {
-            "timestamp": datetime.now().isoformat(),
+            "timestamp": datetime.now(timezone.utc).isoformat(),
             "test_name": test_name,
             "status": status,
             "message": message,
@@ -156,26 +156,22 @@ class DockerJupyterTester:
     def test_environment_file(self):
         """Test if .env file exists and has required variables"""
         env_file = self.project_root / ".env"
-        if env_file.exists():
-            with open(env_file, 'r') as f:
-                env_content = f.read()
-            
-            required_vars = ["JUPYTER_TOKEN", "TZ"]
-            missing_vars = []
-            
-            for var in required_vars:
-                if var not in env_content:
-                    missing_vars.append(var)
-            
-            if not missing_vars:
-                self.log_test("Environment File", "PASS", "All required variables present")
-                return True
-            else:
-                self.log_test("Environment File", "WARN", f"Missing variables: {missing_vars}")
-                return True  # Not critical
-        else:
+        if not env_file.exists():
             self.log_test("Environment File", "FAIL", ".env file not found")
             return False
+        
+        with open(env_file, 'r') as f:
+            env_content = f.read()
+        
+        required_vars = ["JUPYTER_TOKEN", "TZ"]
+        missing_vars = [var for var in required_vars if var not in env_content]
+        
+        if missing_vars:
+            self.log_test("Environment File", "WARN", f"Missing variables: {missing_vars}")
+        else:
+            self.log_test("Environment File", "PASS", "All required variables present")
+        
+        return True  # Not critical even if vars are missing
     
     def start_services(self):
         """Start Docker Compose services"""
@@ -244,7 +240,7 @@ class DockerJupyterTester:
         try:
             # Create a test file in notebooks directory
             test_file = self.project_root / "notebooks" / "test_volume_mount.txt"
-            test_content = f"Volume mount test - {datetime.now().isoformat()}"
+            test_content = f"Volume mount test - {datetime.now(timezone.utc).isoformat()}"
             
             with open(test_file, 'w') as f:
                 f.write(test_content)
@@ -370,10 +366,10 @@ class DockerJupyterTester:
     
     def save_results(self):
         """Save test results to file"""
-        results_file = self.project_root / "scripts" / "tests" / "results" / f"test_results_{datetime.now().strftime('%Y%m%d_%H%M%S')}.json"
+        results_file = self.project_root / "scripts" / "tests" / "results" / f"test_results_{datetime.now(timezone.utc).strftime('%Y%m%d_%H%M%S')}.json"
         
         summary = {
-            "timestamp": datetime.now().isoformat(),
+            "timestamp": datetime.now(timezone.utc).isoformat(),
             "total_tests": len(self.test_results),
             "passed": len([r for r in self.test_results if r["status"] == "PASS"]),
             "failed": len([r for r in self.test_results if r["status"] == "FAIL"]),
@@ -387,49 +383,8 @@ class DockerJupyterTester:
         print(f"\n📊 Test results saved to: {results_file}")
         return summary
     
-    def run_all_tests(self):
-        """Run all tests in sequence"""
-        print("🧪 Starting Docker Compose Jupyter Lab End-to-End Tests\n")
-        
-        # Pre-flight tests
-        if not self.test_docker_availability():
-            return False
-        
-        if not self.test_compose_file_syntax():
-            return False
-            
-        self.test_environment_file()
-        
-        # Service tests
-        if not self.start_services():
-            return False
-        
-        try:
-            # Wait for services to stabilize
-            time.sleep(15)
-            
-            if not self.test_container_running():
-                return False
-            
-            if not self.test_jupyter_accessibility():
-                return False
-            
-            if not self.test_jupyter_api():
-                return False
-            
-            if not self.test_volume_mounts():
-                return False
-            
-            if not self.test_python_environment():
-                return False
-            
-            self.create_test_notebook()
-            
-        finally:
-            # Always try to stop services
-            self.stop_services()
-        
-        # Generate summary
+    def _print_summary(self):
+        """Save results and print test summary. Returns True if all tests passed."""
         summary = self.save_results()
         
         print(f"\n🏁 Test Summary:")
@@ -442,6 +397,43 @@ class DockerJupyterTester:
         print(f"   Success Rate: {success_rate:.1f}%")
         
         return summary['failed'] == 0
+
+    def run_all_tests(self):
+        """Run all tests in sequence"""
+        print("🧪 Starting Docker Compose Jupyter Lab End-to-End Tests\n")
+        
+        # Pre-flight tests
+        preflight = [self.test_docker_availability, self.test_compose_file_syntax]
+        for check in preflight:
+            if not check():
+                return False
+            
+        self.test_environment_file()
+        
+        # Service tests
+        if not self.start_services():
+            return False
+        
+        try:
+            time.sleep(15)
+            
+            service_tests = [
+                self.test_container_running,
+                self.test_jupyter_accessibility,
+                self.test_jupyter_api,
+                self.test_volume_mounts,
+                self.test_python_environment,
+            ]
+            for test in service_tests:
+                if not test():
+                    return False
+            
+            self.create_test_notebook()
+            
+        finally:
+            self.stop_services()
+        
+        return self._print_summary()
 
 if __name__ == "__main__":
     tester = DockerJupyterTester()

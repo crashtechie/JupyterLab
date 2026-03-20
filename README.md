@@ -143,7 +143,7 @@ JupyterLab/
 ## 🛠 Services
 
 ### Jupyter Lab (Primary Service)
-- **Image**: `jupyter/datascience-notebook:latest`
+- **Image**: `quay.io/jupyter/datascience-notebook:2025-01-27` (custom build via Dockerfile)
 - **Port**: 8888
 - **Features**: 
   - Pre-installed: pandas, numpy, matplotlib, seaborn, scikit-learn, etc.
