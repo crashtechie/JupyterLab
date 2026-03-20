@@ -1,18 +1,15 @@
 services:
   jupyter:
-    image: jupyter/datascience-notebook:latest
+    build:
+      context: .
+      dockerfile: Dockerfile
+    image: jupyterlab-datascience:custom
     container_name: jupyterlab-datascience
     ports:
       - "8888:8888"
     volumes:
-      # Mount notebooks directory
-      - ./notebooks:/home/jovyan/work/notebooks
-      # Mount data directory for datasets
-      - ./data:/home/jovyan/work/data
-      # Mount scripts directory for Python modules
-      - ./scripts:/home/jovyan/work/scripts
-      # Mount outputs directory for results
-      - ./outputs:/home/jovyan/work/outputs
+      # Mount entire project root for full access
+      - .:/home/jovyan/work
     environment:
       # Enable Jupyter Lab interface
       - JUPYTER_ENABLE_LAB=yes
@@ -27,6 +24,12 @@ services:
     working_dir: /home/jovyan/work
     user: root
     restart: unless-stopped
+    healthcheck:
+      test: ["CMD-SHELL", "curl -f http://localhost:8888/api/status || exit 1"]
+      interval: 30s
+      timeout: 10s
+      retries: 3
+      start_period: 60s
     networks:
       - jupyter-network
 

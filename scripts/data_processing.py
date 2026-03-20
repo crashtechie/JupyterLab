@@ -15,7 +15,7 @@ from typing import List, Dict, Any, Optional, Tuple, Callable
 from sklearn.preprocessing import StandardScaler, MinMaxScaler, LabelEncoder
 from sklearn.model_selection import train_test_split
 from functools import wraps
-from datetime import datetime
+from datetime import datetime, timezone
 import os
 import logging
 from pathlib import Path
@@ -69,11 +69,11 @@ def create_session(user_id: str, role: str) -> str:
     if role not in ROLES:
         raise ValueError(f"Invalid role. Must be one of: {', '.join(ROLES.keys())}")
     
-    session_token = f"session_{user_id}_{datetime.now().timestamp()}"
+    session_token = f"session_{user_id}_{datetime.now(timezone.utc).timestamp()}"
     _active_sessions[session_token] = {
         'user_id': user_id,
         'role': role,
-        'created_at': datetime.now(),
+        'created_at': datetime.now(timezone.utc),
         'permissions': ROLES[role]
     }
     
@@ -248,6 +248,20 @@ def clean_column_names(df: pd.DataFrame, session_token: Optional[str] = None) ->
     
     return df_cleaned
 
+
+def _fill_with_stat(df: pd.DataFrame, columns, strategy: str) -> pd.DataFrame:
+    """Fill missing values using a statistical method (mean, median, or mode)."""
+    for col in columns:
+        if strategy == "mode":
+            mode_value = df[col].mode()
+            if len(mode_value) > 0:
+                df[col] = df[col].fillna(mode_value[0])
+        elif df[col].dtype in ['int64', 'float64']:
+            stat_value = getattr(df[col], strategy)()
+            df[col] = df[col].fillna(stat_value)
+    return df
+
+
 @require_permission('process')
 def handle_missing_values(df: pd.DataFrame, 
                          strategy: str = "drop",
@@ -276,27 +290,17 @@ def handle_missing_values(df: pd.DataFrame,
     if columns is None:
         columns = df_processed.columns
     
-    if strategy == "drop":
-        df_processed = df_processed.dropna(subset=columns)
-    elif strategy == "mean":
-        for col in columns:
-            if df_processed[col].dtype in ['int64', 'float64']:
-                df_processed[col] = df_processed[col].fillna(df_processed[col].mean())
-    elif strategy == "median":
-        for col in columns:
-            if df_processed[col].dtype in ['int64', 'float64']:
-                df_processed[col] = df_processed[col].fillna(df_processed[col].median())
-    elif strategy == "mode":
-        for col in columns:
-            mode_value = df_processed[col].mode()
-            if len(mode_value) > 0:
-                df_processed[col] = df_processed[col].fillna(mode_value[0])
-    elif strategy == "forward_fill":
-        df_processed[columns] = df_processed[columns].fillna(method='ffill')
-    elif strategy == "back_fill":
-        df_processed[columns] = df_processed[columns].fillna(method='bfill')
-    elif strategy == "custom":
-        df_processed[columns] = df_processed[columns].fillna(fill_value)
+    strategies = {
+        "drop": lambda df, cols: df.dropna(subset=cols),
+        "forward_fill": lambda df, cols: df.assign(**{c: df[c].fillna(method='ffill') for c in cols}),
+        "back_fill": lambda df, cols: df.assign(**{c: df[c].fillna(method='bfill') for c in cols}),
+        "custom": lambda df, cols: df.fillna({c: fill_value for c in cols}),
+    }
+    
+    if strategy in strategies:
+        df_processed = strategies[strategy](df_processed, columns)
+    elif strategy in ("mean", "median", "mode"):
+        df_processed = _fill_with_stat(df_processed, columns, strategy)
     
     return df_processed
 

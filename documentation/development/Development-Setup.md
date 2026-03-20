@@ -85,7 +85,7 @@ JUPYTER_CONFIG_DIR=./jupyter_config
 # docker-compose.yml key sections
 services:
   jupyter:
-    image: jupyter/datascience-notebook:latest
+    image: quay.io/jupyter/datascience-notebook:2025-01-27
     environment:
       - JUPYTER_TOKEN=${JUPYTER_TOKEN}
     ports:

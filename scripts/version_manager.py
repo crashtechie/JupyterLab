@@ -19,7 +19,7 @@ Examples:
 import argparse
 import re
 import sys
-from datetime import datetime
+from datetime import datetime, timezone
 from pathlib import Path
 from typing import Tuple, Optional
 
@@ -99,6 +99,34 @@ class VersionManager:
         self.readme_file.write_text(new_content, encoding='utf-8')
         print(f"✅ Updated version badge in {self.readme_file} to v{new_version}")
     
+    def _build_version_entry(self, version: str, date: str) -> list:
+        """Build changelog entry lines for a new version."""
+        return [
+            f"## [v{version}] - {date}",
+            "",
+            "### Added",
+            "- ",
+            "",
+            "### Changed",
+            "- ",
+            "",
+            "### Fixed",
+            "- ",
+            "",
+            "### Security",
+            "- ",
+            ""
+        ]
+
+    def _insert_entry_by_line(self, content: str, version: str, date: str) -> Optional[str]:
+        """Insert a changelog entry by finding the first version header line."""
+        lines = content.split('\n')
+        for i, line in enumerate(lines):
+            if line.startswith('## [v'):
+                entry_lines = self._build_version_entry(version, date)
+                return '\n'.join(lines[:i] + entry_lines + lines[i:])
+        return None
+
     def add_changelog_entry(self, new_version: str, dry_run: bool = False) -> None:
         """Add new version entry to CHANGELOG.md"""
         if not self.changelog_file.exists():
@@ -106,57 +134,19 @@ class VersionManager:
             return
         
         content = self.changelog_file.read_text(encoding='utf-8')
-        today = datetime.now().strftime("%Y-%m-%d")
+        today = datetime.now(timezone.utc).strftime("%Y-%m-%d")
         
-        # Find the position after the header
+        # Try regex insertion after header
         header_pattern = r'(# Changelog.*?## \[)'
+        new_content = re.sub(
+            header_pattern,
+            rf'\g<1>{new_version}] - {today}\n\n### Added\n- \n\n### Changed\n- \n\n### Fixed\n- \n\n### Security\n- \n\n## [',
+            content, count=1
+        )
         
-        new_entry = f"""## [v{new_version}] - {today}
-
-### Added
-- 
-
-### Changed
-- 
-
-### Fixed
-- 
-
-### Security
-- 
-
-## ["""
-        
-        new_content = re.sub(header_pattern, rf'\g<1>{new_version}] - {today}\n\n### Added\n- \n\n### Changed\n- \n\n### Fixed\n- \n\n### Security\n- \n\n## [', content, count=1)
-        
+        # Fall back to line-based insertion if regex didn't match
         if content == new_content:
-            # Try alternate pattern if standard doesn't work
-            lines = content.split('\n')
-            insert_pos = None
-            for i, line in enumerate(lines):
-                if line.startswith('## [v'):
-                    insert_pos = i
-                    break
-            
-            if insert_pos is not None:
-                entry_lines = [
-                    f"## [v{new_version}] - {today}",
-                    "",
-                    "### Added",
-                    "- ",
-                    "",
-                    "### Changed", 
-                    "- ",
-                    "",
-                    "### Fixed",
-                    "- ",
-                    "",
-                    "### Security",
-                    "- ",
-                    ""
-                ]
-                lines = lines[:insert_pos] + entry_lines + lines[insert_pos:]
-                new_content = '\n'.join(lines)
+            new_content = self._insert_entry_by_line(content, new_version, today) or content
         
         if dry_run:
             print(f"[DRY RUN] Would add new version entry to {self.changelog_file}")
